@@ -125,9 +125,9 @@ test("provider contract requests path judgments only for association candidates"
 });
 
 test("selective metadata bridges join vector neighbours before association judgment", () => {
-  const seed = { id: "home", status: "active", title: "Shared home",
+  const seed = { id: "home", status: "active", title: "Family home",
     tags: ["Pierre de Ronsard", "birch tree", "we"] };
-  const target = { id: "symbols", status: "active", title: "Shared symbols",
+  const target = { id: "symbols", status: "active", title: "Private symbols",
     tags: ["Pierre de Ronsard", "birch tree", "memory"] };
   const generic = { id: "generic", status: "active", title: "Another memory",
     tags: ["we", "memory"] };
