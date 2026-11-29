@@ -173,6 +173,8 @@ function scoredEntry(memory, signals, scoring, {
     associationRank: Number(signals.associationCandidate?.association_rank) || null,
     associationSimilarity: Number(signals.associationCandidate?.similarity) || 0,
     associationThreshold: Number(signals.associationCandidate?.threshold) || 0,
+    associationSources: signals.associationCandidate?.association_sources || [],
+    associationCueScore: Number(signals.associationCandidate?.cue_score) || 0,
     associationSeedId: signals.associationCandidate?.seed_id || null,
     associationSeedTitle: signals.seedMemory?.title || null,
     associationBridge: signals.bridge.cue,

@@ -9,7 +9,7 @@ const STRUCTURAL_CUES = new Set([
 
 export function associationBridge(seed, candidate, { queryVector = null } = {}) {
   if (!seed || !candidate || seed.id === candidate.id) return { qualified: false, cue: null };
-  const seedCues = memoryCues(seed);
+  const seedCues = selectiveMemoryCues(seed);
   const candidateText = normalize([
     candidate.title,
     ...(candidate.tags || []),
@@ -28,7 +28,7 @@ export function associationBridge(seed, candidate, { queryVector = null } = {}) 
   return { qualified: false, cue: null };
 }
 
-function memoryCues(memory) {
+export function selectiveMemoryCues(memory) {
   const raw = [
     ...(memory.tags || []),
     ...(memory.triggers || []),

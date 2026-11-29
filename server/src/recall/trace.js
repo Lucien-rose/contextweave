@@ -63,6 +63,8 @@ export function traceIdentity(
     association_threshold: association?.threshold || 0,
     association_qualified: Boolean(association?.qualified),
     association_seed_id: association?.seed_id || null,
+    association_sources: association?.association_sources || [],
+    association_cue_score: association?.cue_score || 0,
   };
 }
 

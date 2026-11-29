@@ -14,8 +14,9 @@ import {
 
 import { bodyPolicy, memoryVectorProjection } from "./vector-projection.js";
 import { syncPendingVectors } from "./vector-sync.js";
-import { getMemory } from "./database.js";
+import { getMemory, listMemories } from "./database.js";
 import { flushVectorDeletions } from "./evolution/vector-deletion.js";
+import { discoverCueAssociations } from "./recall/association-candidates.js";
 export { memoryVectorDocuments, memoryVectorProjection } from "./vector-projection.js";
 
 import { vectorIndexIdentity, PROJECTION_VERSION } from "./vector/identity.js";
@@ -140,14 +141,26 @@ export async function prepareAssociativeVectorRecall(db, {
     .filter((item) => item.text.trim());
   if (effectiveMode === "off") return disabledAssociationResult("disabled-by-mode", effectiveMode);
   if (!seeds.length) return disabledAssociationResult("no-qualified-seeds", effectiveMode);
-  if (!provider.available) return disabledAssociationResult("missing-api-key", effectiveMode, true);
+  const perSeedLimit = clampInteger(topK, 1, 24, 8);
+  const allowed = allowedMemoryIds ? new Set(allowedMemoryIds) : null;
+  const cueItems = discoverCueAssociations(
+    listMemories(db, { status: "active" }).filter((memory) => !allowed || allowed.has(memory.id)),
+    seeds.map(({ memory }) => memory),
+    { perSeedLimit },
+  );
+  if (!provider.available) return associationResult({
+    mode: effectiveMode,
+    seeds,
+    items: mergeAssociativeCandidates(cueItems, perSeedLimit * 2),
+    degraded: true,
+    reason: "missing-api-key",
+  });
 
   try {
     const embeddingStart = performance.now();
     const vectors = await embedder(seeds.map((seed) => seed.text), { config: provider, fetchImpl });
     const embeddingMs = performance.now() - embeddingStart;
     const qdrantStart = performance.now();
-    const perSeedLimit = clampInteger(topK, 1, 24, 8);
     const seedIdsSet = new Set(seeds.map((seed) => seed.memory.id));
     const batches = await Promise.all(seeds.map(async (seed, index) => {
       const raw = await queryQdrant(store, vectors[index], {
@@ -157,9 +170,10 @@ export async function prepareAssociativeVectorRecall(db, {
       const neighbours = raw.filter((item) => !seedIdsSet.has(item.id) && (!vectorDeployment(db) || db.prepare(
         "SELECT 1 FROM memory_vector_state WHERE memory_id=? AND index_identity=?").get(item.id, identity)));
       const qualified = qualifyVectorItems(collapseVectorChunks(neighbours, perSeedLimit));
-      return qualified.map((item) => ({ ...item, seed_id: seed.memory.id }));
+      return qualified.map((item) => ({ ...item, seed_id: seed.memory.id,
+        vector_rank: item.rank, association_sources: ["vector"] }));
     }));
-    const items = mergeAssociativeCandidates(batches.flat(), perSeedLimit * 2);
+    const items = mergeAssociativeCandidates([...batches.flat(), ...cueItems], perSeedLimit * 2);
     return {
       phases_ms: { seed_embedding: Math.round(embeddingMs * 100) / 100,
         qdrant: Math.round((performance.now() - qdrantStart) * 100) / 100 },
@@ -173,7 +187,13 @@ export async function prepareAssociativeVectorRecall(db, {
       items,
     };
   } catch (error) {
-    return disabledAssociationResult(error?.code || "association-vector-error", effectiveMode, true);
+    return associationResult({
+      mode: effectiveMode,
+      seeds,
+      items: mergeAssociativeCandidates(cueItems, perSeedLimit * 2),
+      degraded: true,
+      reason: error?.code || "association-vector-error",
+    });
   }
 }
 
@@ -316,18 +336,73 @@ function qualifyVectorItems(items) {
 }
 
 
-function mergeAssociativeCandidates(items, limit) {
-  const best = new Map();
+export function mergeAssociativeCandidates(items, limit) {
+  const routes = new Map();
   for (const item of items) {
-    const previous = best.get(item.id);
-    if (!previous
-      || Number(item.similarity) > Number(previous.similarity)
-      || (item.similarity === previous.similarity && item.rank < previous.rank)) best.set(item.id, item);
+    const key = `${item.seed_id}\u0000${item.id}`;
+    const previous = routes.get(key) || { id: item.id, seed_id: item.seed_id,
+      qualified: false, similarity: 0, threshold: 0, association_sources: [] };
+    const sources = new Set([...previous.association_sources, ...(item.association_sources || [])]);
+    const vectorPreferred = item.association_sources?.includes("vector")
+      && Number(item.similarity) >= Number(previous.similarity);
+    routes.set(key, {
+      ...(vectorPreferred ? { ...previous, ...item } : { ...item, ...previous }),
+      id: item.id,
+      seed_id: item.seed_id,
+      qualified: Boolean(previous.qualified || item.qualified),
+      similarity: Math.max(Number(previous.similarity) || 0, Number(item.similarity) || 0),
+      threshold: vectorPreferred ? Number(item.threshold) || 0 : Number(previous.threshold) || 0,
+      vector_rank: minimumRank(previous.vector_rank, item.vector_rank),
+      cue_rank: minimumRank(previous.cue_rank, item.cue_rank),
+      cue_score: Math.max(Number(previous.cue_score) || 0, Number(item.cue_score) || 0),
+      cue: item.cue || previous.cue || null,
+      cue_document_frequency: item.cue_document_frequency || previous.cue_document_frequency || null,
+      shared_cue_count: Math.max(Number(previous.shared_cue_count) || 0, Number(item.shared_cue_count) || 0),
+      association_sources: [...sources].sort(compareText),
+    });
+  }
+  const best = new Map();
+  for (const route of routes.values()) {
+    route.association_fusion = reciprocalRank(route.vector_rank) + reciprocalRank(route.cue_rank);
+    const previous = best.get(route.id);
+    if (!previous || compareAssociationRoutes(route, previous) < 0) best.set(route.id, route);
   }
   return [...best.values()]
-    .sort((a, b) => Number(b.similarity) - Number(a.similarity) || a.rank - b.rank || compareText(a.id, b.id))
+    .sort(compareAssociationRoutes)
     .slice(0, Math.max(1, Number(limit) || 1))
     .map((item, index) => ({ ...item, association_rank: index + 1 }));
+}
+
+function compareAssociationRoutes(left, right) {
+  return Number(Boolean(right.qualified)) - Number(Boolean(left.qualified))
+    || Number(right.association_fusion) - Number(left.association_fusion)
+    || Number(right.cue_score) - Number(left.cue_score)
+    || Number(right.similarity) - Number(left.similarity)
+    || compareText(left.id, right.id)
+    || compareText(left.seed_id, right.seed_id);
+}
+
+function reciprocalRank(rank) {
+  return rank ? 1 / (60 + rank) : 0;
+}
+
+function minimumRank(left, right) {
+  const values = [left, right].map(Number).filter((value) => value > 0);
+  return values.length ? Math.min(...values) : null;
+}
+
+function associationResult({ mode, seeds, items, degraded, reason }) {
+  return {
+    phases_ms: { seed_embedding: 0, qdrant: 0 },
+    enabled: true,
+    degraded,
+    reason,
+    mode,
+    query_count: seeds.length,
+    candidate_count: items.length,
+    qualified_count: items.filter((item) => item.qualified).length,
+    items,
+  };
 }
 
 function disabledAssociationResult(reason, mode, degraded = false) {

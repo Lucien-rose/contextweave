@@ -20,7 +20,8 @@ export function associationContext(entry, runtime, inspected) {
       },
     },
     bridge: { cue: entry.associationBridge, similarity: entry.associationSimilarity,
-      threshold: entry.associationThreshold },
+      threshold: entry.associationThreshold, discovery_sources: entry.associationSources,
+      cue_score: entry.associationCueScore || null },
   };
 }
 

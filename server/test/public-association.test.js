@@ -7,6 +7,8 @@ import { openDatabase, writeMemory } from "../src/database.js";
 import { recallMemoriesWithTrace } from "../src/recall/sqlite.js";
 import { runSemanticRecall } from "../src/recall/semantic-runtime.js";
 import { judgeJevCandidates } from "../src/recall/jev-provider.js";
+import { discoverCueAssociations } from "../src/recall/association-candidates.js";
+import { mergeAssociativeCandidates } from "../src/vector-retrieval.js";
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), "cw-association-"));
@@ -120,4 +122,26 @@ test("provider contract requests path judgments only for association candidates"
     },
   }));
   assert.equal(result.memories.find(row => row.id === "demo:target")?.recall_tier, "T2");
+});
+
+test("selective metadata bridges join vector neighbours before association judgment", () => {
+  const seed = { id: "home", status: "active", title: "Shared home",
+    tags: ["Pierre de Ronsard", "birch tree", "we"] };
+  const target = { id: "symbols", status: "active", title: "Shared symbols",
+    tags: ["Pierre de Ronsard", "birch tree", "memory"] };
+  const generic = { id: "generic", status: "active", title: "Another memory",
+    tags: ["we", "memory"] };
+  const cueItems = discoverCueAssociations([seed, target, generic], [seed]);
+  assert.deepEqual(cueItems.map((item) => item.id), ["symbols"]);
+  assert.equal(cueItems[0].shared_cue_count, 2);
+
+  const vectorItems = Array.from({ length: 16 }, (_, index) => ({
+    id: `vector-${index + 1}`, seed_id: "home", qualified: true,
+    vector_rank: index + 1, similarity: 1 - index / 100, threshold: .4,
+    association_sources: ["vector"],
+  }));
+  const merged = mergeAssociativeCandidates([...vectorItems, ...cueItems], 16);
+  const discovered = merged.find((item) => item.id === "symbols");
+  assert.ok(discovered);
+  assert.deepEqual(discovered.association_sources, ["cue"]);
 });
