@@ -1,4 +1,4 @@
-import { applySemanticDecisions, directAnswerDisposition } from "./semantic.js";
+import { applySemanticDecisions, directAnswerDisposition, irrelevant } from "./semantic.js";
 import { guardAssociations } from "./association-context.js";
 import { defaults } from "../defaults.js";
 import { selectRecallCandidates } from "./selection.js";
@@ -147,6 +147,9 @@ export function recallMemoriesWithTrace(repository, {
       if (directDisposition === "none") {
         candidate.local_admission = candidate.admission; candidate.local_reason = candidate.reason;
         candidate.admission = "suppress"; candidate.reason = "direct-no-answer-utility";
+      } else if (!directDisposition && !chosen.has(candidate.id) && candidate.admission === "admit"
+        && irrelevant(semanticDecisions.get(candidate.id))) {
+        candidate.admission = "suppress"; candidate.reason = "jev-irrelevant";
       } else if (chosen.has(candidate.id)) {
         candidate.local_admission = candidate.admission; candidate.local_reason = candidate.reason;
         candidate.admission = "admit";
@@ -214,8 +217,9 @@ function prepareRecallRuntime(repository, {
   const ftsShadowRanks = new Map(ftsShadow.items.map((item) => [item.id, item.rank]));
   const situationMode = resolveSituationMode(shadowMode);
   const situationEnabled = currentStateRoute && situationMode !== "off" && !control.suppressSituation;
+  const situationInput = { query, context: envelope.hypotheses, envelope, turn: queryContext.turn, queryFocus };
   const situationShadow = situationEnabled
-    ? repository.situation({ query, context: envelope.hypotheses, envelope })
+    ? repository.situation(situationInput)
     : {
         items: [], query_count: 0, concept_count: 0, blocked: false,
         degraded: false, reason: !currentStateRoute
@@ -225,12 +229,19 @@ function prepareRecallRuntime(repository, {
           : "disabled-by-flag",
       };
   const observationSituation = captureCandidates && situationEnabled && situationShadow.blocked
-    ? repository.situation({ query, context: envelope.hypotheses, envelope }, { ignoreSemanticGuard: true })
+    ? repository.situation(situationInput, { ignoreSemanticGuard: true })
     : situationShadow;
   const observationSituationIds = new Set(observationSituation.items.map((item) => item.id));
   const situationShadowById = new Map(situationShadow.items.map((item) => [item.id, item]));
+  const vectorResult = vectorRecall || {
+    enabled: false, degraded: false, reason: "not-requested", mode: "off", backend: "qdrant",
+    items: [], query_count: 0, candidate_count: 0, qualified_count: 0, indexed_count: 0,
+    eligible_count: 0, pending_count: 0, indexed_now: 0,
+  };
+  const vectorById = new Map((vectorResult.items || []).map((item) => [item.id, item]));
+  const vectorActivationEnabled = vectorResult.mode === "on" && vectorResult.enabled && !vectorResult.degraded;
   const situationActivationDecisions = !situationShadow.degraded && !situationShadow.blocked
-    ? selectSituationActivationCandidates(situationShadow.items)
+    ? selectSituationActivationCandidates(situationShadow.items, queryContext, vectorActivationEnabled ? vectorById : null)
     : new Map();
   const situationActivationEnabled = situationEnabled
     && situationMode === "on"
@@ -246,13 +257,6 @@ function prepareRecallRuntime(repository, {
       .filter(([, decision]) => decision.tailEligible)
       .map(([id]) => id)
     : []);
-  const vectorResult = vectorRecall || {
-    enabled: false, degraded: false, reason: "not-requested", mode: "off", backend: "qdrant",
-    items: [], query_count: 0, candidate_count: 0, qualified_count: 0, indexed_count: 0,
-    eligible_count: 0, pending_count: 0, indexed_now: 0,
-  };
-  const vectorById = new Map((vectorResult.items || []).map((item) => [item.id, item]));
-  const vectorActivationEnabled = vectorResult.mode === "on" && vectorResult.enabled && !vectorResult.degraded;
   const associationResult = associationRecall || {
     enabled: false, degraded: false, reason: "not-requested", mode: "off",
     items: [], query_count: 0, candidate_count: 0, qualified_count: 0,
@@ -264,7 +268,7 @@ function prepareRecallRuntime(repository, {
     repository, control, context, intimacyMode, queryContext, recallPlan, historicalFamilyKeys, loaded, loadedById, envelope, queryFocus, technicalIntent,
     observationSituationIds, observationGuardReason: situationShadow.blocked ? situationShadow.reason : null,
     entityMatches: repository.entities([query, ...(queryContext.facets?.entities || []), ...(queryContext.facets?.aliases || [])].join(" "), { context, intimacyMode, namespace: queryContext.contextEnvelope?.entity_namespace }),
-    shadowEnabled, ftsShadow, ftsShadowRanks,
+    shadowEnabled, ftsShadow, ftsShadowRanks, observeOnly: shadowMode === "observe",
     situationMode, situationEnabled, situationShadow, situationShadowById,
     situationActivationDecisions, situationActivationEnabled,
     situationAdmissionActivationIds, situationTailActivationIds,

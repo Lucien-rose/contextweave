@@ -22,6 +22,7 @@ export function normalizeContextEnvelope(value) {
     present: true,
     hypotheses: [...new Set(hypotheses)].slice(0, MAX_CONTEXT_HYPOTHESES + 1),
     entities,
+    aliases: cleanContextStrings(value.aliases, MAX_CONTEXT_DESCRIPTOR_ITEMS, 120),
     topics,
     stateCues,
     hypothesisCount,

@@ -4,31 +4,23 @@
  * See THIRD_PARTY_NOTICES.md.
  */
 import { sourceAuthorityForMemory } from "./chronicle-evidence.js";
-import { normalize } from "./runtime.js";
-
-const CURRENT_REFERENCE = /(?:现在|如今|当前|目前|现时|此刻|今天|仍然|还是|now|current(?:ly)?|latest|today)/i;
-const INFORMATION_REQUEST = /(?:吗|么|是不是|是否|有没有|还(?:会|在|是|能|要)?|什么|怎样|如何|多少|几|\?|？|check|verify|confirm)/i;
-const EXTERNAL_VOLATILE_SUBJECT = /(?:部署|运行(?:中|版|状态)?|服务状态|在线状态|版本|release|package|commit|分支|schema|数据库状态|迁移状态|许可证|价格|天气|航班|日程)/i;
+import { isBackgroundEntry } from "./background.js";
+import { analyzeTurn } from "./query-focus.js";
 
 export const VERIFY_PLAN_SCHEMA = "verify-authority-v1";
 
-export function resolveVerifyPlan(rawQuery, scored = []) {
-  const query = normalize(rawQuery);
-  const memories = scored.map((entry) => entry.memory || entry);
-  const currentReference = CURRENT_REFERENCE.test(query);
-  const externalVolatileSubject = EXTERNAL_VOLATILE_SUBJECT.test(query);
-  const currentStateRequest = currentReference && (INFORMATION_REQUEST.test(query) || externalVolatileSubject);
-  const externalAuthorityRequired = currentReference && externalVolatileSubject;
-  const historicalLead = currentStateRequest && memories.some((memory) =>
-    sourceAuthorityForMemory(memory).temporal_scope === "historical");
-  const required = Boolean(memories.length && (externalAuthorityRequired || historicalLead));
+export function resolveVerifyPlan(rawQuery, scored = [], turn = analyzeTurn(rawQuery)) {
+  const { requested, external } = turn.verification;
+  const historicalLead = requested && !external && scored.some(entry =>
+    sourceAuthorityForMemory(entry.memory || entry).temporal_scope === "historical");
+  const required = scored.length > 0 && (external || historicalLead);
   return Object.freeze({
     schema_version: VERIFY_PLAN_SCHEMA,
     required,
-    current_state_request: currentStateRequest,
-    authority_required: externalAuthorityRequired,
+    current_state_request: requested,
+    authority_required: external,
     external_check_required: required,
-    reason: externalAuthorityRequired
+    reason: external
       ? "external-authoritative-current-state"
       : historicalLead
       ? "historical-evidence-cannot-prove-current-state"
@@ -38,9 +30,11 @@ export function resolveVerifyPlan(rawQuery, scored = []) {
 
 export function applyVerifyAuthority(scored, traceCandidates, plan) {
   if (!plan.required || !plan.authority_required || scored.length < 2) return scored;
-  const highest = Math.max(...scored.map(({ memory }) => sourceAuthorityForMemory(memory).rank));
+  const ranks = scored.map(entry => entry.recallQualified && !isBackgroundEntry(entry)
+    ? sourceAuthorityForMemory(entry.memory).rank : 0);
+  const highest = Math.max(...ranks);
   if (highest < 2) return scored;
-  const selected = scored.filter(({ memory }) => sourceAuthorityForMemory(memory).rank === highest);
+  const selected = scored.filter((_, index) => ranks[index] === highest);
   const selectedIds = new Set(selected.map(({ memory }) => memory.id));
   for (const candidate of traceCandidates) {
     if (candidate.admission === "admit" && !selectedIds.has(candidate.id)) {
@@ -56,7 +50,7 @@ export function verificationResult(plan, memories) {
   return Object.freeze({
     ...plan,
     evidence_ids: Object.freeze(memories.map((memory) => memory.id)),
-    guidance: "Use returned memory only as a lead; verify the current state with an authoritative source before asserting it.",
+    guidance: "Memory is a lead. Verify present facts against a current source.",
   });
 }
 

@@ -2,13 +2,13 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { safeJsonArray, safeJsonObject } from "./lib/json.js";
-import { withMemoryEvidence } from "./memory-evidence.js";
+import { excludedOrigin, withMemoryEvidence } from "./memory-evidence.js";
 import { queueMemoryVectorJob } from "./vector-state.js";
 import { readSourceMaterial, recordSourceMaterial } from "./source-materials.js";
 import { refreshFts } from "./database-projections.js";
 import { migrateDatabase } from "./database-migrations.js";
 import {
-  declaredPolicyDefaults, contentHash, REPAIRABLE_MEMORY_KINDS, REPAIRABLE_SENSITIVITIES,
+  declaredPolicyDefaults, sourceRole, contentHash, REPAIRABLE_MEMORY_KINDS, REPAIRABLE_SENSITIVITIES,
   REPAIRABLE_SCOPES, REPAIRABLE_ACTIVATION_POLICIES, REPAIRABLE_LOAD_POLICIES,
 } from "./memory-record.js";
 import { normalizeMemorySummaries } from "./memory-summary.js";
@@ -85,21 +85,25 @@ export function writeMemory(db, memory) {
   row.egress_policy = String(row.egress_policy || policy.egress_policy);
   row.policy_origin = String(row.policy_origin || (explicitlyDeclaredPolicy ? "explicit" : "derived-write-default"));
 
-  const existing = db.prepare("SELECT created_at, content_hash, recall_summary, public_projection FROM memories WHERE id = ?").get(row.id);
+  const existing = db.prepare("SELECT created_at, content_hash, source_hash, recall_summary, public_projection FROM memories WHERE id = ?").get(row.id);
   if (existing) row.created_at = existing.created_at;
   const previous = existing || (row.supersedes_id
     ? db.prepare("SELECT content_hash, recall_summary, public_projection FROM memories WHERE id = ?").get(row.supersedes_id) : null);
   normalizeMemorySummaries(row, memory, previous);
+  row.source_role = sourceRole(row);
+  if (row.source_role === "authoritative" && existing && existing.content_hash !== row.content_hash
+      && existing.source_hash === row.source_hash)
+    row.source_role = "record";
 
   db.prepare(`
     INSERT INTO memories (
       id, external_id, layer, kind, title, content, event_date,
       tags_json, triggers_json, sensitivity, mentionability, importance,
-      status, source_file, source_hash, source_section, supersedes_id,
+      status, source_file, source_hash, source_section, source_role, supersedes_id,
       family_key, content_hash, version, load_policy, standing_opt_in,
       ambient_triggers_json, scope, activation_policy, egress_policy,
       policy_origin, safe_projection, created_at, updated_at, recall_summary, public_projection
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       external_id=excluded.external_id,
       layer=excluded.layer,
@@ -116,6 +120,7 @@ export function writeMemory(db, memory) {
       source_file=excluded.source_file,
       source_hash=excluded.source_hash,
       source_section=excluded.source_section,
+      source_role=excluded.source_role,
       supersedes_id=excluded.supersedes_id,
       family_key=excluded.family_key,
       content_hash=excluded.content_hash,
@@ -135,7 +140,7 @@ export function writeMemory(db, memory) {
     row.id, row.external_id, row.layer, row.kind, row.title, row.content,
     row.event_date, JSON.stringify(row.tags), JSON.stringify(row.triggers),
     row.sensitivity, row.mentionability, row.importance, row.status,
-    row.source_file, row.source_hash, row.source_section, row.supersedes_id,
+    row.source_file, row.source_hash, row.source_section, row.source_role, row.supersedes_id,
     row.family_key, row.content_hash, row.version, row.load_policy, row.standing_opt_in,
     JSON.stringify(row.ambient_triggers), row.scope, row.activation_policy,
     row.egress_policy, row.policy_origin, row.safe_projection || null,
@@ -155,8 +160,14 @@ export function getMemory(db, id) {
   return row ? withMemoryEvidence(db, hydrate(row)) : null;
 }
 
-export function listMemories(db, { status = "active" } = {}) {
-  return db.prepare("SELECT * FROM memories WHERE status = ? ORDER BY id ASC").all(status).map(hydrate);
+export function listMemories(db, { status = "active", origins } = {}) {
+  const rows = db.prepare("SELECT * FROM memories WHERE status = ? ORDER BY id ASC").all(status);
+  if (!origins?.size) return rows.map(hydrate);
+  return rows.filter(row => {
+    const origin = origins.get(row.id);
+    if (origin) row.evidence_origin = origin;
+    return !excludedOrigin(origin);
+  }).map(hydrate);
 }
 
 export { listMemoriesForAdmin } from "./database-admin.js";

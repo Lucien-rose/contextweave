@@ -72,6 +72,11 @@ class IngestInput(TypedDict):
     change_explanation: NotRequired[IngestInputChangeExplanation]
 
 
+class RecallInputCurrentMessageRef(TypedDict):
+    conversation_id: str
+    message_id: str
+
+
 class RecallInputQueryRepresentationTemporal(TypedDict):
     state_scope: NotRequired[Literal["current", "historical", "current-and-history"]]
     version_scope: NotRequired[Literal["active", "superseded", "all"]]
@@ -117,6 +122,7 @@ class RecallInputRecallScope(TypedDict):
 
 
 class RecallInput(TypedDict):
+    current_message_ref: NotRequired[RecallInputCurrentMessageRef]
     query: str
     context: NotRequired[Literal["general", "private", "intimate"]]
     intimacy_mode: NotRequired[Literal["on", "off", "model", "responsive", "proactive", "scene"]]

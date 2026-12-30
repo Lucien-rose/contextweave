@@ -26,8 +26,9 @@ export function summarize(memory, score, {
 }
 
 export function recallRepresentation(memory) {
-  return memorySummary(memory)
-    ? { kind: "summary", content: memorySummary(memory) }
+  const summary = memorySummary(memory);
+  return summary
+    ? { kind: "summary", content: summary }
     : { kind: "canonical", content: String(memory.content || "") };
 }
 

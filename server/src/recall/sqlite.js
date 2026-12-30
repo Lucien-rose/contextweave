@@ -1,3 +1,4 @@
+import { recallOrigins } from "../memory-evidence.js";
 import { listMemories, markRecalled, searchMemoriesFtsShadow, searchMemoriesSituationShadow } from "../database.js";
 import { entityCandidateIds } from "../entity/service.js";
 import { readLifecycleAuthorities } from "../memory-lifecycle.js";
@@ -10,10 +11,11 @@ import { readFamilyGroups } from "../family/groups.js";
 
 // One repository per request. Reuse reads across seed/final passes, but discard
 // them if this connection or another connection writes during a provider await.
-export function createRecallRepository(db) {
+export function createRecallRepository(db, input) {
   const cache = new Map();
   const changes = db.prepare("SELECT total_changes() AS value");
   const version = db.prepare("PRAGMA data_version");
+  const revisionOf = () => `${changes.get().value}:${version.get().data_version}`;
   let revision;
   const read = (key, load) => {
     if (!cache.has(key)) cache.set(key, load());
@@ -21,12 +23,14 @@ export function createRecallRepository(db) {
   };
   return {
     beginRead() {
-      const current = `${changes.get().value}:${version.get().data_version}`;
+      const current = revisionOf();
       if (current !== revision) { cache.clear(); revision = current; }
     },
+    isCurrent: () => revision === revisionOf(),
     list: (status) => read(`list:${status}`, () => {
       const groups = read("family-groups", () => readFamilyGroups(db));
-      const memories = listMemories(db, { status });
+      const origins = read("origins", () => recallOrigins(db, input));
+      const memories = listMemories(db, { status, origins });
       return groups.size ? memories.map((memory) => groups.has(memory.id)
         ? { ...memory, family_branch_key: groups.get(memory.id) } : memory) : memories;
     }),
@@ -48,15 +52,15 @@ export function createRecallRepository(db) {
 }
 
 export function recallMemories(db, input) {
-  return recall(createRecallRepository(db), input);
+  return recall(createRecallRepository(db, input), input);
 }
 
 export function recallMemoriesWithTrace(db, input) {
-  return trace(createRecallRepository(db), input);
+  return trace(createRecallRepository(db, input), input);
 }
 
 export function progressiveRecall(db, input) {
-  return runSemanticRecall(db, input || {}, async options => progressive(createRecallRepository(db), options, {
+  return runSemanticRecall(db, input || {}, async options => progressive(createRecallRepository(db, options), options, {
     primary: (options) => prepareVectorRecall(db, options),
     association: (options) => prepareAssociativeVectorRecall(db, options),
   }));

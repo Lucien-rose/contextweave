@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDatabase, writeMemory } from "../src/database.js";
 import { recallMemoriesWithTrace } from "../src/recall/sqlite.js";
+import { appendMemoryEvidence } from "../src/memory-evidence.js";
 import { buildJevSnapshot } from "../src/recall/jev-snapshot.js";
 import { buildJevRequest, judgeJevCandidates } from "../src/recall/jev-provider.js";
 import { runSemanticRecall } from "../src/recall/semantic-runtime.js";
@@ -216,4 +217,85 @@ test("wire format deduplicates seeds, keeps local evidence pins and covers every
   assert.equal(result.usage.input_tokens, 10 * calls.length);
   assert.ok(result.decisions.every(row => row.support_refs.length === 1));
   assert.equal(input.recordRecall, false);
+});
+
+test("local provenance is applied before judging and survives a confident positive vote", async t => {
+  const { db, input, baseline } = fixture(t);
+  const query = "Maple bookmark";
+  const currentMessage = { conversation_id: "blue", message_id: "m2" };
+  for (const [id, speaker, conversation_id, message_id, origin] of [
+    ["prior", "user", "blue", "m1"], ["now", "user", "blue", "m2"],
+    ["sibling", "user", "green", "m2"], ["reply", "assistant"], ["system", "system"],
+    ["inferred", "user", null, null, "inference"], ["summary", "user"],
+  ]) {
+    const content = query + " sample " + id;
+    writeMemory(db, { id, title: query, triggers: [query], content });
+    appendMemoryEvidence(db, id, [{ source_type: "chat", source_id: "hidden:" + id, metadata: { origin },
+      source_context: { content: id === "summary" ? query : content, speaker, conversation_id, message_id } }]);
+  }
+  const request = { ...input, query, currentMessage, limit: 10, associationRecall: undefined };
+  let seen;
+  const judge = async snapshot => {
+    seen = buildJevRequest(snapshot.payload).state.candidates;
+    return { decisions: snapshot.rows.map(({ candidate }) => ({ candidate_id: candidate.candidate_id,
+      relevance: "useful", context_fit: "appropriate", answer_utility: "material", use: "supporting", priority: 2 })) };
+  };
+  for (const jevMode of ["off", "observe", "on"]) {
+    const result = await runSemanticRecall(db, { ...request, jevMode }, baseline, { config: { available: true }, judge });
+    assert.deepEqual(result.trace.final_ids.slice().sort(), ["prior", "reply", "sibling", "summary"]);
+    for (const m of result.memories) {
+      const direct = m.id === "prior" || m.id === "sibling";
+      assert.equal(m.recall_tier, direct ? "T0" : "T1");
+      assert.equal(m.answer_authority.answer_policy, direct ? "answer" : "context-only");
+    }
+    if (jevMode === "off") assert.equal(seen, undefined);
+  }
+  let status;
+  const timedOut = await runSemanticRecall(db, { ...request, onRecallStatus: value => { status = value; } }, baseline, {
+    config: { available: true }, judge: async () => { throw new DOMException("late", "TimeoutError"); },
+  });
+  assert.equal(status.jev_status, "timeout");
+  assert.deepEqual(timedOut.trace.final_ids.slice().sort(), ["prior", "reply", "sibling", "summary"]);
+  assert.deepEqual(seen.map(c => c.basis).sort(), ["assistant-quote", "retelling", "user-quote", "user-quote"]);
+  assert.ok(!JSON.stringify(seen).includes("hidden:"));
+  assert.ok(baseline({ ...request, currentMessage: undefined }).trace.final_ids.includes("now"));
+});
+
+test("a provenance-only change invalidates the in-flight vote and refreshes local results", async t => {
+  const { db, input, baseline } = fixture(t);
+  let status;
+  const result = await runSemanticRecall(db, { ...input, onRecallStatus: s => { status = s; } }, baseline, {
+    config: { available: true }, judge: async () => {
+      appendMemoryEvidence(db, "seed", [{ source_type: "system", source_id: "prompt" }]);
+      return { decisions: [] };
+    } });
+  assert.equal(status.jev_status, "stale-snapshot");
+  assert.ok(!result.trace.final_ids.includes("seed"));
+});
+
+test("an observation pass reports FTS ranks without changing the local answer or the judge input", t => {
+  const { input, baseline } = fixture(t);
+  const run = shadowMode => {
+    let captured;
+    const request = { ...input, shadowMode, captureCandidates: data => { captured = data; } };
+    const result = baseline(request);
+    const snapshot = buildJevSnapshot(captured, result, request);
+    return { result, wire: buildJevRequest(snapshot.payload) };
+  };
+  const off = run("off"), observed = run("observe");
+  assert.ok(observed.result.trace.candidates.some(row => row.fts_shadow_rank));
+  assert.deepEqual(observed.result.memories, off.result.memories);
+  assert.deepEqual(observed.result.background_memories, off.result.background_memories);
+  assert.deepEqual(observed.wire, off.wire);
+});
+
+test("editing an authoritative record cannot carry the same source hash into a new assertion", t => {
+  const { db, baseline, input } = fixture(t);
+  const record = { id: "build", title: "Cobalt deployment", content: "Cobalt deployment uses build A.",
+    source_file: "release.md", source_section: "verified", source_hash: "revision-A", source_role: "authoritative" };
+  const read = () => baseline({ ...input, query: record.title }).memories[0].answer_authority.source_authority;
+  writeMemory(db, record);
+  assert.equal(read(), "authoritative");
+  writeMemory(db, { ...record, content: "Cobalt deployment uses build B." });
+  assert.equal(read(), "provenance-complete");
 });

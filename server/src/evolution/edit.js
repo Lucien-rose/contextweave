@@ -24,7 +24,7 @@ export function editMemory(db, id, fields, { expected_content_hash, expected_upd
     writeMemory(db, { ...before, status: "superseded", updated_at: now });
     const { requested_kind, ...editable } = fields;
     const after = writeMemory(db, {
-      ...before, ...editable, id: `memory:${randomUUID()}`, kind: before.kind,
+      ...before, ...editable, source_role: "record", id: `memory:${randomUUID()}`, kind: before.kind,
       family_key: before.family_key, supersedes_id: id, status: "active",
       version: before.version + 1, created_at: now, updated_at: now,
     });

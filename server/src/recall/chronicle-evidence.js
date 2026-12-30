@@ -1,21 +1,20 @@
+import { indirectOrigin } from "../memory-evidence.js";
+import { sourceRole } from "../memory-record.js";
+
 export const CHRONICLE_EVIDENCE_SCHEMA = "chronicle-evidence-v1";
 
-const HISTORICAL_SOURCE = /(?:historical|history|archive|archived|superseded|old|旧|历史)/i;
-const AUTHORITATIVE_SOURCE = /(?:authoritative|verified|runtime|live|status|receipt|manifest|权威|已核验)/i;
-
 export function sourceAuthorityForMemory(memory) {
-  const file = String(memory.source_file || "");
-  const section = String(memory.source_section || "");
-  const complete = Boolean(file && section && memory.source_hash);
-  const descriptor = `${file} ${section}`;
-  const temporalScope = HISTORICAL_SOURCE.test(section) ? "historical" : "current-or-unspecified";
-  const authoritative = complete && temporalScope !== "historical" && AUTHORITATIVE_SOURCE.test(descriptor);
+  const role = sourceRole(memory);
+  const complete = [memory.source_file, memory.source_section, memory.source_hash].every(v => typeof v === "string" && v.trim());
+  const historical = role === "historical" || memory.status === "superseded";
+  const derived = indirectOrigin(memory);
+  const authoritative = complete && !derived && !historical && role === "authoritative";
   return Object.freeze({
-    rank: authoritative ? 3 : complete ? 2 : 0,
+    rank: authoritative ? 3 : complete && !derived ? 2 : 0,
     level: authoritative ? "authoritative" : complete ? "provenance-complete" : "unverified",
     reason: authoritative ? "verified-source-identity" : complete ? "complete-source-identity" : "missing-source-identity",
     integrity: complete ? "complete" : "incomplete",
-    temporal_scope: temporalScope,
+    temporal_scope: historical ? "historical" : "current-or-unspecified",
   });
 }
 
@@ -46,6 +45,7 @@ export function chronicleEvidenceTrace(memory) {
     chronicle_lineage_present: Boolean(memory.supersedes_id),
     chronicle_source_integrity: authority.integrity,
     chronicle_authority_level: authority.level,
+    ...(memory.evidence_origin && { evidence_origin: memory.evidence_origin }),
     chronicle_authority_reason: authority.reason,
     chronicle_temporal_scope: authority.temporal_scope,
   };

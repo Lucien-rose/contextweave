@@ -7,6 +7,14 @@ import { buildJevRequest } from "./jev-provider.js";
 
 const SOURCES = ["soft-rejected", "raw", "fts", "situation", "vector", "entity", "association"];
 
+// The read revision also covers evidence changes with no card edit.
+export function snapshotDecisions(snapshot, judged) {
+  if (!snapshot.isCurrent?.()) throw new Error("jev-stale-snapshot");
+  const decisions = new Map(judged.decisions.map(row => [row.candidate_id, row]));
+  for (const id of snapshot.coverage.deferred_ids) decisions.set(id, { coverage: "deferred" });
+  return decisions;
+}
+
 export function buildJevSnapshot({ runtime, entries }, baseline, input) {
   const trace = new Map(baseline.trace.candidates.map(item => [item.id, item]));
   const inspected = new Map(entries.filter(row => row.formalAllowed)
@@ -42,17 +50,16 @@ export function buildJevSnapshot({ runtime, entries }, baseline, input) {
   const selectedRows = [...selected.values()];
   const batches = buckets.filter(items => items.length).map(items => ({ payload: payloadFor(items) }));
   const payload = payloadFor(selectedRows);
+  const sizes = batches.map(batch => JSON.stringify(buildJevRequest(batch.payload)).length);
   const baselineRows = rows.filter(row => row.baselineSelected);
   const missing = required.filter(row => !selected.has(row.candidate.candidate_id));
   const pathRows = rows.filter(row => row.entry.associationEvidence);
-  const seeds = [...new Set(payload.candidates.map(candidate => candidate.association_context?.seed.id).filter(Boolean))]
-    .map(id => inspected.get(id));
-  return { payload, batches, rows: selectedRows, seeds,
+  return { payload, batches, rows: selectedRows, isCurrent: runtime.repository?.isCurrent,
     fingerprint: createHash("sha256").update(JSON.stringify(payload)).digest("hex"),
     coverage: { eligible_count: rows.length, selected_count: selectedRows.length,
       truncated_count: rows.length - selectedRows.length,
-      selected_chars: Math.max(0, ...batches.map(batch => JSON.stringify(buildJevRequest(batch.payload)).length)),
-      total_request_chars: batches.reduce((sum, batch) => sum + JSON.stringify(buildJevRequest(batch.payload)).length, 0),
+      selected_chars: Math.max(0, ...sizes),
+      total_request_chars: sizes.reduce((sum, size) => sum + size, 0),
       batch_count: batches.length, max_batches: 3, max_items: 24, char_budget: 12000,
       baseline_selected_count: baselineRows.length,
       baseline_covered_count: baselineRows.filter(row => selected.has(row.candidate.candidate_id)).length,
@@ -71,8 +78,8 @@ function snapshotRow(row, runtime, trace, inspected) {
   const memory = entry.memory;
   const sources = [];
   if (entry.rawEvidenceScore > 0 || entry.contextualEvidenceScore > 0) sources.push("raw");
-  if (runtime.ftsShadowRanks.has(memory.id)) sources.push("fts");
-  if (runtime.observationSituationIds.has(memory.id)) sources.push("situation");
+  if (!runtime.observeOnly && runtime.ftsShadowRanks.has(memory.id)) sources.push("fts");
+  if (runtime.situationMode === "on" && runtime.observationSituationIds.has(memory.id)) sources.push("situation");
   if (runtime.vectorById.has(memory.id)) sources.push("vector");
   if (entry.entityEvidence) sources.push("entity");
   if (runtime.associationById.has(memory.id)) sources.push("association");
@@ -89,6 +96,7 @@ function snapshotRow(row, runtime, trace, inspected) {
     title: memory.title.slice(0, 160), kind: memory.kind, status: memory.status,
     family_key: memory.family_key, event_date: memory.event_date,
     protected_direct: entry.rawDirectEvidence,
+    ...(memory.evidence_origin && { basis: summary ? "summary" : memory.evidence_origin }),
     ...(entry.associationEvidence ? { association_context: associationContext(entry, runtime, inspected),
       requires_path_judgment: true } : {}),
     context_check: memory.sensitivity === "intimate" && runtime.context === "private" && ["model", "proactive"].includes(runtime.intimacyMode),

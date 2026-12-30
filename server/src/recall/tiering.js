@@ -1,3 +1,4 @@
+import { indirectOrigin } from "../memory-evidence.js";
 import { directReading } from "./direct-reading.js";
 import { excerpt } from "./presentation.js";
 
@@ -98,7 +99,7 @@ export function tierCounts(memories) {
 
 function recallTierFor(entry) {
   if (entry.semanticBackground) return "T1";
-  if (entry.rawDirectEvidence) return "T0";
+  if (entry.rawDirectEvidence) return indirectOrigin(entry.memory) ? "T1" : "T0";
   if (entry.entityEvidence) return "T1";
   if (entry.associationEvidence) return "T2";
   if (entry.semanticDecision) return "T1";
@@ -120,6 +121,7 @@ function recallRoleFor(entry, tier) {
   if (!entry.rawDirectEvidence
     && memory.standing_opt_in
     && memory.activation_policy === "relationship_contextual") return "ambient";
+  if (tier === "T1" && indirectOrigin(memory)) return "supporting";
   if (memory.kind === "intimate-agreement" || memory.load_policy === "manifest-always") return "policy";
   if (tier === "T0") return "factual";
   if (tier === "T2") return "associative";

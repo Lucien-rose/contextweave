@@ -24,7 +24,7 @@ export function publicRecallProjection(memory, context) {
   return {
     ...memory, title: "公开记忆概括", content: memory.public_projection, recall_summary: memory.public_projection,
     sensitivity: "personal", tags: [], triggers: [], ambient_triggers: [],
-    source_file: null, source_section: null, external_id: null,
+    source_file: null, source_section: null, external_id: null, source_role: "record", evidence_origin: null,
     standing_opt_in: false, load_policy: "contextual", kind: "memory", public_projection_only: true,
   };
 }

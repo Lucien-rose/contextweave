@@ -5,6 +5,7 @@ const MATERIAL_SENSITIVITIES = new Set(["personal", "private", "sensitive", "int
 
 export function migrateProvenance(db) {
   const columns = [
+    ["memories", "source_role", "TEXT"],
     ["memories", "safe_projection", "TEXT"],
     ["memory_evidence", "material_id", "TEXT REFERENCES source_materials(id)"],
     ["memory_evidence", "source_hash", "TEXT"],

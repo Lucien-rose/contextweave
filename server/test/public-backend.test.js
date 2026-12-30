@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createBackend } from "../src/backend.js";
 import { openDatabase, writeMemory, getMemory } from "../src/database.js";
+import { appendMemoryEvidence } from "../src/memory-evidence.js";
 import { createPortraitCore } from "../src/portrait/core.js";
 import { backupDatabase, restoreDatabase } from "../../scripts/database-backup.js";
 import { VERSION } from "../src/version.js";
@@ -35,6 +36,16 @@ test("standalone backend serves owner writes and real MCP recall without private
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
       requestInit: { headers: { Authorization: `Bearer ${token}` } },
     }));
+    const [source] = appendMemoryEvidence(backend.db, "test:cobalt", [{
+      source_type: "chat", source_id: "demo-message", source_context: { content: "Use staged deployment.", speaker: "user" },
+    }]);
+    const focus = await fetch(base + "/api/memories/test:cobalt/source-context", {
+      method: "PUT", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: source.source_id, expected_source_hash: source.source_hash,
+        ranges: [{ start: 4, end: 10 }], updated_by: "untrusted-label" }),
+    });
+    assert.equal(focus.status, 200);
+    assert.equal((await focus.json()).focus.updated_by, "owner");
     const tools = await client.listTools();
     assert.ok(tools.tools.some(tool => tool.name === "moss_recall"));
     assert.ok(tools.tools.some(tool => tool.name === "moss_profile_lookup"));

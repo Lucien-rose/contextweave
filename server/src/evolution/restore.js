@@ -67,7 +67,7 @@ function restoreCanonical(db, request) {
       status: "active",
       supersedes_id: active.length === 1 ? active[0].id : null,
       version: nextVersion,
-      source_file: "history-restore",
+      source_file: "history-restore", source_role: "historical",
       source_section: `restore:${source.id}`,
       created_at: now,
       updated_at: now,

@@ -5,7 +5,8 @@ import { evergreenPriorityBoost, importanceBoost, matchReason, mentionabilityBoo
 export function scoreCandidate(memory, signals, runtime, { query, allowRepeatIfStale }) {
   const semanticEvidence = signals.situationEvidence || signals.vectorEvidence || signals.associationEvidence;
   const answerScore = Math.max(signals.evidence.answerScore, semanticEvidence ? MIN_RELEVANCE_SCORE : 0);
-  const lexicalBoost = lexicalRankBoost(runtime.ftsShadowRanks.get(memory.id));
+  // An explicit trace probe may record FTS ranks, but must not use them to reorder either lane.
+  const lexicalBoost = runtime.observeOnly ? 0 : lexicalRankBoost(runtime.ftsShadowRanks.get(memory.id));
   const vectorBoost = signals.vectorEvidence ? vectorRankBoost(signals.vectorCandidate?.rank) : 0;
   const associationBoost = signals.associationEvidence
     ? associationRankBoost(signals.associationCandidate?.association_rank) : 0;

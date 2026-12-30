@@ -25,7 +25,7 @@ See [contract](RECALL_RECEIPT.md).
   Query text remains the submitted query; the audit does not copy memory bodies.
 - Bootstrap/date recall and retrieval ranking retain their contracts. No new
   retrieval-quality benchmark claim accompanies this release.
-- Eden cards, Memory cache, write-refresh and SSE synchronization remain deferred.
+- Host-side receipt views, caching, refresh after writes and SSE synchronization remain deferred.
 - GitHub publication does not update private deployments. npm remains unpublished.
 
 ## Validation
@@ -44,4 +44,4 @@ Release Assets workflow and carry SHA256 checksums.
 由宿主在模型上下文之外读取。现有送达确认继续复用，两份 SDK 同步增加查询方法。
 
 更新前需备份数据库与配置。本次包含兼容性数据库迁移，并接通既有保留期清理。
-Eden 前端和同步留待后续接入；私人部署不会自动更新。
+宿主应用自行接入展示与同步功能。现有部署不会自动更新。

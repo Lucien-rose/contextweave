@@ -1,4 +1,5 @@
 import { defaults, timezone } from "./defaults.js";
+import { recallOrigins } from "./memory-evidence.js";
 import { listMemories, listObservances, markRecalled } from "./database.js";
 import { GENERAL_DEEP_CATEGORIES } from "./recall/constants.js";
 import { normalizeContextEnvelope } from "./recall/context.js";
@@ -45,7 +46,7 @@ export function buildHomecomingBundle(db, {
   if (schemaVersion !== 2) throw new TypeError("Unsupported homecoming schema version");
   const recent = recentSets(recentlyReadIds, recentlyReadHashes, recentlyReadFamilies);
   const groups = readFamilyGroups(db);
-  const all = listMemories(db).map((memory) => groups.has(memory.id)
+  const all = listMemories(db, { origins: recallOrigins(db) }).map((memory) => groups.has(memory.id)
     ? { ...memory, family_branch_key: groups.get(memory.id) } : memory);
   const envelope = normalizeContextEnvelope(contextEnvelope);
   const eligible = all.filter((memory) => isAllowed(memory, { query, context, intimacyMode }));
@@ -179,9 +180,10 @@ export function memoriesForDate(db, {
     exactDates.add(exactDate);
     for (const cue of calendarCuesForDate(exactDate)) calendarCues.add(cue);
   }
-  const active = listMemories(db);
+  const active = listMemories(db, { origins: recallOrigins(db) });
   const direct = active.filter((memory) => memory.event_date && windows.has(memory.event_date.slice(5)));
-  const observed = listObservances(db).filter((memory) =>
+  const eligibleIds = new Set(active.map(m => m.id));
+  const observed = listObservances(db).filter(m => eligibleIds.has(m.id)).filter((memory) =>
     (memory.recurring && memory.month_day && windows.has(memory.month_day)) ||
     (!memory.recurring && memory.exact_date && exactDates.has(memory.exact_date)));
   const calendarMatched = active.filter((memory) => [...calendarCues].some((cue) => {

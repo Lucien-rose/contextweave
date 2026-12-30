@@ -74,7 +74,7 @@ export function createMemoryRoutes({ memoryCore, db }) {
           sourceId: String(input.source_id || ""),
           expectedSourceHash: String(input.expected_source_hash || ""),
           ranges: input.ranges,
-          updatedBy: "ashu",
+          updatedBy: "owner",
         });
         return focus
           ? json(res, 200, { memory_id: memoryId, focus, original_material_changed: false })

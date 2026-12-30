@@ -19,6 +19,16 @@ export function declaredPolicyDefaults(row) {
   };
 }
 
+// Old stores used exact section codes. A filename or free-form heading is never a credential.
+const historical = new Set(["historical", "history", "archived", "archive", "superseded", "old", "old_record", "历史", "旧"]);
+const verified = new Set(["authoritative", "verified", "runtime-status", "权威", "已核验"]);
+
+export function sourceRole({ source_role, source_section }) {
+  if (source_role != null) return ["authoritative", "historical"].includes(source_role) ? source_role : "record";
+  const code = String(source_section ?? "").trim().toLowerCase();
+  return historical.has(code) ? "historical" : verified.has(code) ? "authoritative" : "record";
+}
+
 export function contentHash(content) {
   return createHash("sha256").update(String(content || ""), "utf8").digest("hex");
 }
