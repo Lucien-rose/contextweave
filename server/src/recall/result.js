@@ -2,19 +2,18 @@ import { defaults } from "../defaults.js";
 import { resolveSituationMode, round, relativeTailFilterEnabled, privateTechIsolationEnabled, contextualRecallEnabled, contextualEvidenceHardeningEnabled, lexicalEvidenceV2Enabled } from "./runtime.js";
 import { resolveHistoricalRoute } from "./history-plan.js";
 import { normalizeContextEnvelope } from "./context.js";
-import { analyzeRecallQuery, queryFocusTrace } from "./query-focus.js";
-import { isTechnicalTask } from "./admission.js";
-import { CONTEXTUAL_TAIL_RATIO, SITUATION_ACTIVATION_CONFIDENCE_RATIO } from "./constants.js";
+import { analyzeRecallQuery, analyzeTurn, queryFocusTrace } from "./query-focus.js";
+import { CONTEXTUAL_TAIL_RATIO, SITUATION_ACTIVATION_CONFIDENCE_RATIO, SITUATION_PROJECTION_GENERATION } from "./constants.js";
 import { countRetrievalRoles, queryFingerprint } from "./trace.js";
 import { recallRoute, resolveVerifyPlan, verificationResult } from "./verify-plan.js";
 import { tierCounts } from "./tiering.js";
-import { SITUATION_PROJECTION_GENERATION } from "./constants.js";
 
 export function buildSuppressedRecallResult({
   startedAt, query, context, intimacyMode, contextEnvelope, shadowMode, control,
 }) {
   const situationMode = resolveSituationMode(shadowMode);
   const recallPlan = resolveHistoricalRoute(query);
+  const turn = analyzeTurn(query);
   return buildRecallResult({
     startedAt, query, context, intimacyMode, recordRecall: false,
     contextualRelevanceFloor: null, relativeRelevanceFloor: null,
@@ -22,7 +21,7 @@ export function buildSuppressedRecallResult({
     memories: [], traceCandidates: [], control, recallPlan, loaded: [], loadedById: new Map(),
     envelope: normalizeContextEnvelope(contextEnvelope),
     queryFocus: analyzeRecallQuery(query),
-    technicalIntent: isTechnicalTask(query),
+    technicalIntent: turn.technical,
     shadowEnabled: false,
     ftsShadow: {
       items: [], query_count: 0, term_count: 0, degraded: false,
@@ -44,7 +43,7 @@ export function buildSuppressedRecallResult({
     associationResult: { enabled: false, degraded: false, reason: "suppressed-by-recall-control", mode: "off", items: [], query_count: 0, candidate_count: 0, qualified_count: 0 },
     associationById: new Map(),
     associationActivationEnabled: false,
-    verifyPlan: resolveVerifyPlan(query),
+    verifyPlan: resolveVerifyPlan(query, [], turn),
   });
 }
 

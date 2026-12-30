@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createBackend } from "../src/backend.js";
 import { getMemory, writeMemory } from "../src/database.js";
+import { appendMemoryEvidence } from "../src/memory-evidence.js";
 import { setDelegationPolicy } from "../src/evolution/policy.js";
 import { runHttpExample } from "../../examples/http/run.js";
 
@@ -178,4 +179,24 @@ test("v1 rejects wrong-role credentials and malformed requests with stable error
   for (const path of ["/api/stats", "/mcp/admin", "/mcp"]) {
     assert.equal((await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${runtimeToken}` } })).status, 401);
   }
+});
+
+test("recall excludes the current source only for a complete matching message reference", async t => {
+  const { db, request } = await fixture(t);
+  const query = "Harbor launch";
+  const ref = { conversation_id: "room-42", message_id: "entry-7" };
+  const content = "Harbor launch color is cobalt blue.";
+  writeMemory(db, { id: "cobalt", title: query, content, triggers: [query] });
+  appendMemoryEvidence(db, "cobalt", [{ source_type: "chat", source_id: "post-7",
+    source_context: { ...ref, speaker: "user", content } }]);
+  const recall = current_message_ref => request("/api/v1/recall", {
+    body: { query, current_message_ref, jev_mode: "off", vector_mode: "off", delivery_mode: "confirmed" },
+  });
+  assert.equal((await recall({ message_id: ref.message_id })).status, 400);
+  assert.equal((await recall({ ...ref, conversation_id: "other" })).payload.data.memories[0].id, "cobalt");
+  const { payload } = await recall(ref);
+  assert.equal(payload.data.route, "NO_RECALL");
+  assert.deepEqual(payload.data.background_memories, []);
+  assert.ok(!JSON.stringify(payload).includes(ref.conversation_id));
+  assert.equal((await recall()).payload.data.memories[0].id, "cobalt");
 });

@@ -1,16 +1,15 @@
-import { evaluateSituationGuard } from "./situation-guard.js";
+import { checkSituation, situationNames, situationText as normalize } from "./situation-guard.js";
 import { analyzeRecallQuery } from "./recall/query-focus.js";
+import { round } from "./recall/runtime.js";
+import { SITUATION_PROJECTION_GENERATION as PROJECTION_GENERATION, WORD_SEGMENTER } from "./recall/constants.js";
 
-import { SITUATION_PROJECTION_GENERATION as PROJECTION_GENERATION } from "./recall/constants.js";
-
-const MEMORY_FIELDS = Object.freeze(["title", "body", "metadata", "ambient"]);
-const STRUCTURED_MEMORY_FIELDS = Object.freeze(["title", "metadata", "ambient"]);
 const QUERY_ANCHOR_MAX_DOCUMENT_RATIO = 0.2;
 const FIELD_WEIGHTS = Object.freeze({ title: 3, body: 1.5, metadata: 2.25, ambient: 2 });
+const MEMORY_FIELDS = Object.keys(FIELD_WEIGHTS);
+const FIELD_PRIORITY = [...MEMORY_FIELDS].sort((a, b) => FIELD_WEIGHTS[b] - FIELD_WEIGHTS[a]);
 const SOURCE_WEIGHTS = Object.freeze({ query: 1, context: 3 });
 const RRF_K = 60;
 const RRF_WEIGHTS = Object.freeze({ lexical: 1.25, situation: 1 });
-const WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
 const TOKEN_LIMIT = 192;
 const MIN_TOKEN_LENGTH = 2;
 const MAX_TOKEN_LENGTH = 36;
@@ -43,19 +42,26 @@ export function buildMemorySituationProjection(memory) {
 
 export function buildSituationQuery(value) {
   const input = normalizeQueryInput(value);
-  const guard = evaluateSituationGuard({ query: input.query, entities: input.entities });
-  const reason = guard.reason;
-  const queryFocus = analyzeRecallQuery(input.query);
+  const { reason } = checkSituation(input.query, input.entities, value?.turn);
+  const queryFocus = value?.queryFocus ?? analyzeRecallQuery(input.query);
+  const queryTokens = new Set(projectText(queryFocus.searchText));
+  const contextTokens = new Set(projectText(input.context));
+  const rare = process.env.MOSS_RARE_CUES !== "off";
+  const names = rare ? unique([
+    ...input.entities, ...situationNames(value?.envelope?.aliases),
+    ...Array.from(input.query.matchAll(/[《「“]([^》」”]{2,36})[》」”]/gu), match => match[1]),
+  ]) : input.entities;
+  const anchors = names.map(projectText).filter(group => group.length);
   const tokenWeights = new Map();
-  addWeightedTokens(tokenWeights, projectText(queryFocus.searchText), SOURCE_WEIGHTS.query);
-  addWeightedTokens(tokenWeights, projectText(input.context), SOURCE_WEIGHTS.context);
+  // Insertion order determines which terms survive the token limit.
+  if (rare) for (const group of anchors.slice(0, 3)) addWeightedTokens(tokenWeights, group, SOURCE_WEIGHTS.query);
+  addWeightedTokens(tokenWeights, queryTokens, SOURCE_WEIGHTS.query);
+  addWeightedTokens(tokenWeights, contextTokens, SOURCE_WEIGHTS.context);
+  for (const group of anchors) addWeightedTokens(tokenWeights, group, SOURCE_WEIGHTS.query);
   const tokens = [...tokenWeights.keys()].slice(0, TOKEN_LIMIT);
   return {
     generation: PROJECTION_GENERATION,
-    tokens,
-    tokenWeights,
-    queryTokens: new Set(projectText(queryFocus.searchText)),
-    contextTokens: new Set(projectText(input.context)),
+    tokens, tokenWeights, anchors, queryTokens, contextTokens,
     queryFocus,
     blocked: Boolean(reason),
     reason: reason || (tokens.length ? null : "no-situation-signal"),
@@ -73,69 +79,63 @@ export function buildSituationMatch(value, { ignoreSemanticGuard = false } = {})
 }
 
 export function scoreSituationCandidates(query, rows) {
-  const documents = rows.map((row, index) => ({
-    row,
-    lexicalPosition: index + 1,
-    fields: projectionTokenSetsFromRow(row),
-  }));
-  const documentFrequency = new Map();
-  const structuredDocumentFrequency = new Map();
-  for (const token of query.tokens) {
-    documentFrequency.set(token, documents.filter(({ fields }) =>
-      MEMORY_FIELDS.some((field) => fields[field].has(token))).length);
-    if (query.queryTokens.has(token)) {
-      structuredDocumentFrequency.set(token, documents.filter(({ fields }) =>
-        STRUCTURED_MEMORY_FIELDS.some((field) => fields[field].has(token))).length);
+  const terms = new Map(query.tokens.map(token => [token, { frequency: 0, structured: 0 }]));
+  const documents = rows.map(row => {
+    const hits = new Map();
+    // Body has the lowest weight. A word also found in metadata keeps its structured match.
+    for (const field of FIELD_PRIORITY) {
+      for (const token of String(row?.[field] || "").split(/\s+/)) {
+        const term = terms.get(token);
+        if (!term || hits.has(token)) continue;
+        hits.set(token, field);
+        term.frequency++;
+        if (field !== "body") term.structured++;
+      }
     }
+    return hits;
+  });
+  const corpusSize = Math.max(1, rows.length);
+  const maxFrequency = Math.max(1, Math.ceil(corpusSize * QUERY_ANCHOR_MAX_DOCUMENT_RATIO));
+  let totalWeight = 0;
+  for (const [token, term] of terms) {
+    const idf = Math.log((corpusSize + 1) / (term.frequency + 1)) + 1;
+    term.weight = (query.tokenWeights.get(token) || SOURCE_WEIGHTS.query) * idf;
+    totalWeight += term.weight;
   }
-  const corpusSize = Math.max(1, documents.length);
-  const maxSelectiveAnchorDocumentFrequency = Math.max(
-    1,
-    Math.ceil(corpusSize * QUERY_ANCHOR_MAX_DOCUMENT_RATIO),
-  );
-  const scored = documents.map(({ row, fields, lexicalPosition }) => {
+  const selected = rareAnchors(query, terms, maxFrequency);
+  const scored = rows.map((row, index) => {
+    const lexicalPosition = index + 1;
+    const hits = documents[index];
     const matched = [];
     let overlapScore = 0;
     let matchedWeight = 0;
-    let totalWeight = 0;
     let queryMatches = 0;
     let contextMatches = 0;
     let structuredQueryMatches = 0;
     let selectiveQueryAnchorMatches = 0;
     let bestQueryAnchorSelectivity = 0;
     for (const token of query.tokens) {
-      const sourceWeight = query.tokenWeights.get(token) || SOURCE_WEIGHTS.query;
-      const idf = Math.log((corpusSize + 1) / ((documentFrequency.get(token) || 0) + 1)) + 1;
-      const evidenceWeight = sourceWeight * idf;
-      totalWeight += evidenceWeight;
-      const field = bestMatchingField(fields, token);
+      const field = hits.get(token);
       if (!field) continue;
+      const { weight, structured } = terms.get(token);
       matched.push(token);
-      matchedWeight += evidenceWeight;
-      overlapScore += evidenceWeight * FIELD_WEIGHTS[field];
-      if (query.queryTokens.has(token)) {
-        queryMatches += 1;
-        const structuredMatch = STRUCTURED_MEMORY_FIELDS.some((fieldName) => fields[fieldName].has(token));
-        if (structuredMatch) {
-          structuredQueryMatches += 1;
-          const structuredFrequency = structuredDocumentFrequency.get(token) || 0;
-          const selectivity = 1 - Math.min(1, structuredFrequency / corpusSize);
-          bestQueryAnchorSelectivity = Math.max(bestQueryAnchorSelectivity, selectivity);
-          if (structuredFrequency > 0 && structuredFrequency <= maxSelectiveAnchorDocumentFrequency) {
-            selectiveQueryAnchorMatches += 1;
-          }
-        }
-      }
-      if (query.contextTokens.has(token)) contextMatches += 1;
+      matchedWeight += weight;
+      overlapScore += weight * FIELD_WEIGHTS[field];
+      if (query.contextTokens.has(token)) contextMatches++;
+      if (!query.queryTokens.has(token)) continue;
+      queryMatches++;
+      if (field === "body") continue;
+      structuredQueryMatches++;
+      bestQueryAnchorSelectivity = Math.max(bestQueryAnchorSelectivity, 1 - structured / corpusSize);
+      if (structured <= maxFrequency) selectiveQueryAnchorMatches++;
     }
+    if (matched.some(token => selected.has(token))) overlapScore *= 1.12;
     const coverage = totalWeight ? matchedWeight / totalWeight : 0;
     const contextual = query.contextTokens.size > 0;
     const overlapQualified = contextual
       ? contextMatches >= 2 && coverage >= 0.16 && overlapScore >= 8
       : matched.length >= 2 && coverage >= 0.24 && overlapScore >= 5;
-    // FTS5 supplies field-aware BM25 length normalization. Preserve a strong
-    // lexical result when a short, specific memory covers fewer concepts from
-    // a long context envelope than a broad document does.
+    // FTS5 already rewards short, specific records that cover less of a long query.
     const lexicalQualified = lexicalPosition <= 3
       && (queryMatches >= 2 || contextMatches >= 2)
       && overlapScore >= 5;
@@ -189,17 +189,16 @@ export function projectionColumns(projection) {
   return MEMORY_FIELDS.map((field) => projection.fields[field].join(" "));
 }
 
-function projectionTokenSetsFromRow(row) {
-  return Object.fromEntries(MEMORY_FIELDS.map((field) => [
-    field,
-    new Set(String(row?.[field] || "").split(/\s+/).filter(Boolean)),
-  ]));
-}
-
-function bestMatchingField(fields, token) {
-  return MEMORY_FIELDS
-    .filter((field) => fields[field].has(token))
-    .sort((a, b) => FIELD_WEIGHTS[b] - FIELD_WEIGHTS[a])[0] || null;
+function rareAnchors(query, terms, maxFrequency) {
+  if (process.env.MOSS_RARE_CUES === "off") return new Set();
+  const frequency = token => terms.get(token)?.frequency || 0;
+  const rarest = list => list.filter(t => frequency(t) > 0 && frequency(t) <= maxFrequency)
+    .sort((a, b) => frequency(a) - frequency(b) || b.length - a.length);
+  const names = query.anchors ?? [];
+  const named = new Set(names.flat());
+  const other = [...query.queryTokens].filter(t => t.length === 2 && terms.get(t)?.structured && !named.has(t));
+  const primary = names.map(group => rarest(group)[0]).filter(Boolean);
+  return new Set(unique([...primary, ...rarest(other)]).slice(0, 3));
 }
 
 function compareSituationOverlap(a, b) {
@@ -218,19 +217,18 @@ function addWeightedTokens(target, tokens, weight) {
 function projectText(value) {
   const normalized = normalize(flattenText(value));
   if (!normalized) return [];
-  const output = [];
+  const output = new Set();
   for (const item of WORD_SEGMENTER.segment(normalized)) {
     if (!item.isWordLike) continue;
     const token = canonicalToken(item.segment);
     if (!token) continue;
-    output.push(token);
+    output.add(token);
     if (/^[\p{Script=Han}]+$/u.test(token) && token.length >= 4) {
-      for (let index = 0; index <= token.length - 2; index += 1) {
-        output.push(token.slice(index, index + 2));
-      }
+      for (let i = 0; i + 1 < token.length; i++) output.add(token.slice(i, i + 2));
     }
+    if (output.size >= TOKEN_LIMIT) break;
   }
-  return unique(output).slice(0, TOKEN_LIMIT);
+  return [...output].slice(0, TOKEN_LIMIT);
 }
 
 function canonicalToken(value) {
@@ -245,17 +243,11 @@ function normalizeQueryInput(value) {
     return {
       query: String(value.query || ""),
       context: flattenText(value.context || value.evidence || []),
-      entities: cleanArray(value.envelope?.entities),
+      entities: situationNames(value.envelope?.entities),
     };
   }
   const values = Array.isArray(value) ? value : [value];
   return { query: String(values[0] || ""), context: flattenText(values.slice(1)), entities: [] };
-}
-
-function cleanArray(value) {
-  return Array.isArray(value)
-    ? unique(value.map((item) => normalize(item)).filter(Boolean)).slice(0, 12)
-    : [];
 }
 
 function escapeFtsToken(value) {
@@ -273,12 +265,4 @@ function flattenText(values) {
 
 function unique(values) {
   return [...new Set(values)];
-}
-
-function normalize(value) {
-  return String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-}
-
-function round(value) {
-  return Math.round(Number(value) * 100) / 100;
 }

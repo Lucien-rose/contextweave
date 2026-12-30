@@ -44,6 +44,7 @@ export const TECHNICAL_MARKERS = [
   /\bsqlite\b/i, /\bschema\b/i, /\bmcp\b/i, /\bnpm\b/i, /\bnode(?:\.js)?\b/i,
   /\bjavascript\b/i, /\btypescript\b/i, /\bapi\b/i, /\bserver\b/i, /\bhotfix\b/i,
   /数据库/, /部署/, /测试/, /代码/, /修复/, /版本/, /安装/, /日志/, /配置/, /迁移/, /回滚/, /发布/, /验收/,
+  /触发器|检索|召回|索引|门控|shadow|debug|接口|服务/,
 ];
 export const WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
 

@@ -1,8 +1,13 @@
 import { associationDecision } from "./association-context.js";
 
+export function irrelevant(decision) {
+  return decision?.relevance === "irrelevant" || decision?.answer_utility === "none" || decision?.context_fit === "inappropriate";
+}
+
 export function directAnswerDisposition(entry, decision) {
   if (!entry.rawDirectEvidence) return null;
   if (!decision) return "unjudged";
+  if (decision.context_fit === "inappropriate") return "none";
   return ["material", "background", "none", "uncertain"].includes(decision.answer_utility)
     ? decision.answer_utility : "unjudged";
 }

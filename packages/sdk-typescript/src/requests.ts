@@ -62,6 +62,10 @@ export type IngestInput = {
     };
 };
 export type RecallInput = {
+    "current_message_ref"?: {
+        "conversation_id": string;
+        "message_id": string;
+    };
     "query": string;
     "context"?: "general" | "private" | "intimate";
     "intimacy_mode"?: "on" | "off" | "model" | "responsive" | "proactive" | "scene";

@@ -17,7 +17,8 @@ their underlying data is unchanged.
 | Method | Return / purpose |
 | --- | --- |
 | `beginRead()` | Start each pipeline pass; refresh request caches after intervening writes |
-| `list(status)` | Canonical records of one status, including decoded tag/trigger arrays |
+| `isCurrent()` | Check the read revision before accepting an optional Jev result |
+| `list(status)` | Eligible records of one status, including decoded tag/trigger arrays and available origin labels |
 | `search(queries)` | FTS candidates: `{ items: [{ id, rank }], ...diagnostics }` |
 | `situation(input, options)` | Context Lens candidates and diagnostics, or empty items when unavailable |
 | `entities(query, policy)` | `Map<memoryId, entityId[]>` with namespace/context filtering applied |

@@ -15,8 +15,8 @@ export function selectRecallCandidates(repository, entries, traceCandidates, run
   totalBudgetChars,
   compareWithinTier = compareActivatedScored,
 } = {}) {
-  const verifyPlan = resolveVerifyPlan(query, entries);
-  let scored = applyVerifyAuthority(entries, traceCandidates, verifyPlan);
+  const verifyPlan = resolveVerifyPlan(query, entries, runtime.queryContext.turn);
+  let scored = applyVerifyAuthority(assignRecallSemantics(entries), traceCandidates, verifyPlan);
   const authority = resolveAnswerAuthority(repository, scored, runtime.recallPlan);
   if (familyPolicy !== "allow-distinct" && runtime.recallPlan.state_scope !== "current-and-history") {
     const { selected, suppressed } = selectAnswerAuthorityRepresentatives(scored, authority);
@@ -28,7 +28,7 @@ export function selectRecallCandidates(repository, entries, traceCandidates, run
     }
     scored = selected;
   }
-  scored = applyAnswerAuthority(assignRecallSemantics(scored), authority);
+  scored = applyAnswerAuthority(scored, authority);
   annotateTraceSemantics(traceCandidates, scored);
   scored = scored.filter((entry) => entry.recallQualified)
     .sort((a, b) => compareTiered(a, b, (left, right) =>

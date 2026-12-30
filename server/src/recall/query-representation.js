@@ -3,8 +3,7 @@ import { z } from "zod/v4";
 import { namespaceSchema } from "../entity/contract.js";
 import { parseContract } from "../lib/contract.js";
 import { normalizeContextEnvelope } from "./context.js";
-import { analyzeRecallQuery } from "./query-focus.js";
-import { isTechnicalTask } from "./admission.js";
+import { analyzeRecallQuery, analyzeTurn } from "./query-focus.js";
 import { resolveHistoricalRoute } from "./history-plan.js";
 import { semanticSituationMayUnlockBody } from "./disclosure.js";
 
@@ -45,6 +44,7 @@ export function prepareQueryContext(query, representation, contextEnvelope) {
     state_cues: [...new Set([...(legacy.state_cues || []), ...facets.state_cues])].slice(0, 12),
     recall_hypotheses: [...new Set([...(legacy.recall_hypotheses || []), ...facets.recall_hypotheses])].slice(0, 3),
   } : contextEnvelope;
+  const turn = analyzeTurn(query);
   const recallPlan = resolveHistoricalRoute(query);
   const scope = facets?.temporal?.state_scope;
   const versionScope = facets?.temporal?.version_scope;
@@ -62,7 +62,7 @@ export function prepareQueryContext(query, representation, contextEnvelope) {
     rawQuery: String(query || ""), provided, facets, contextEnvelope: combined, scoreMemory: createEvidenceScorer(),
     envelope: normalizeContextEnvelope(combined),
     queryFocus: analyzeRecallQuery(query),
-    technicalIntent: isTechnicalTask(query),
+    turn, technicalIntent: turn.technical,
     mayUnlockBody: semanticSituationMayUnlockBody(query),
     recallPlan: plan,
   };
@@ -72,6 +72,7 @@ export function queryContextTrace(prepared) {
   return {
     schema_version: "query-representation-v1", provided: prepared.provided,
     authority_source: "raw-utterance", derived_source: prepared.provided ? "host-inferred" : "legacy-envelope",
+    situation_evidence_required: prepared.turn.ambiguous,
     entity_count: prepared.envelope.entities.length,
     topic_count: prepared.envelope.topics.length,
     hypothesis_count: prepared.envelope.hypothesisCount,

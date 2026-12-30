@@ -1,4 +1,5 @@
-import { GENERIC_IDENTITY_CUES, INTIMATE_QUERY_MARKERS, TECHNICAL_MARKERS } from "./constants.js";
+import { GENERIC_IDENTITY_CUES, INTIMATE_QUERY_MARKERS } from "./constants.js";
+import { analyzeTurn } from "./query-focus.js";
 import { normalize, privateTechIsolationEnabled } from "./runtime.js";
 import { containsText } from "../lib/text-match.js";
 
@@ -16,9 +17,7 @@ export function shouldSuppressPrivateTechnicalWeakOnly(memory, {
 }
 
 export function isTechnicalTask(rawQuery) {
-  const query = normalize(rawQuery);
-  const hits = TECHNICAL_MARKERS.filter((pattern) => pattern.test(query)).length;
-  return hits >= 2;
+  return analyzeTurn(rawQuery).technical;
 }
 
 export function hasRelationshipIntent(rawQuery) {

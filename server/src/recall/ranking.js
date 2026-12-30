@@ -2,6 +2,7 @@ import {
   ACTIVATION_RRF_K, ACTIVATION_RRF_WEIGHTS, CONTEXTUAL_TAIL_RATIO, MAX_CONTEXTUAL_RELEVANCE_FLOOR,
   MAX_RELATIVE_RELEVANCE_FLOOR, MIN_RELEVANCE_SCORE, RELATIVE_TAIL_RATIO, SITUATION_ACTIVATION_CONFIDENCE_RATIO,
 } from "./constants.js";
+import { isTechnicalTopic } from "./query-focus.js";
 import { round } from "./runtime.js";
 
 export function compareVersions(a, b) {
@@ -128,8 +129,19 @@ export function rankWithHybridEvidence(entries, situationById, vectorById) {
 export const rankWithSituationEvidence = (entries, situationById) =>
   rankWithHybridEvidence(entries, situationById, new Map());
 
-export function selectSituationActivationCandidates(items) {
-  const qualified = items.filter((item) => item?.qualified);
+function corroborated(item, query, vectors) {
+  if (!query?.turn?.ambiguous) return true;
+  if (!item.query_match_count) return false;
+  if (vectors?.get(item.id)?.qualified) return true;
+  if (!item.query_anchor_qualified) return false;
+  if (item.query_match_count >= 2) return true;
+  // A lone technical word plus a guessed context is insufficient.
+  return query.envelope.descriptorCount > 0 && item.context_match_count >= 2
+    && item.matched.some(token => query.queryFocus.searchText.includes(token) && !isTechnicalTopic(token));
+}
+
+export function selectSituationActivationCandidates(items, query, vectors) {
+  const qualified = items.filter(item => item?.qualified && corroborated(item, query, vectors));
   if (!qualified.length) return new Map();
   const leading = qualified[0];
   const referenceConfidence = activationConfidence(leading);

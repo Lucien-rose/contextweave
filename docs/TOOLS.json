@@ -496,10 +496,31 @@
   },
   {
     "name": "moss_recall",
-    "description": "Use this when a message may connect to prior shared memories, promises, agreements, symbols, people, pets, places, dates, preferences, unfinished plans, or emotional history. Results use progressive associative recall: T0 is direct, T1 is one-hop related context, T2 is a bounded second-hop sidecar; recall_role separately marks factual/supporting/associative/ambient/policy use. For indirect recommendations, choices, and broad preference questions, preserve the original query and supply a generic context_envelope describing useful preference or constraint categories; do not guess a memory ID/title. An expandable cue can be opened with moss_expand in the same turn. A VERIFY route means memories are leads only and current state still requires an authoritative source.",
+    "description": "Recall relevant prior context. Keep the original query. For indirect requests, context_envelope can describe useful constraints without guessing IDs. Use moss_expand for details. VERIFY requires a current source.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "current_message_ref": {
+          "description": "Optional host-supplied identity of the message to exclude. Omit if unknown.",
+          "type": "object",
+          "properties": {
+            "conversation_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "message_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            }
+          },
+          "required": [
+            "conversation_id",
+            "message_id"
+          ],
+          "additionalProperties": false
+        },
         "query": {
           "type": "string",
           "minLength": 1,
@@ -738,7 +759,7 @@
           ]
         },
         "context_envelope": {
-          "description": "Generic semantic-intent envelope inferred by a trusted pre-response router. Strongly recommended for indirect recommendations, choices, elliptical language, and broad preference questions; describe useful preference/constraint categories and representative examples without guessing a stored memory.",
+          "description": "Optional host inference about relevant topics or constraints. Omit guessed memory identifiers.",
           "type": "object",
           "properties": {
             "entity_namespace": {
@@ -800,7 +821,7 @@
           }
         },
         "recall_control": {
-          "description": "Explicit per-turn memory control from a trusted upstream. Never infer it from ordinary refusal, teasing, emotional language, or intimate dialogue. suppress_situation means the user explicitly asked not to use Context Lens to infer from prior context; no_recall means the user explicitly asked not to retrieve prior memories this turn.",
+          "description": "Explicit host control only. suppress_situation disables Context Lens and no_recall disables retrieval for this turn.",
           "type": "object",
           "properties": {
             "mode": {

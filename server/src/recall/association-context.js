@@ -14,7 +14,7 @@ export function associationContext(entry, runtime, inspected) {
       title: seed.title.slice(0, 160), snippet: window.content,
       query_evidence: {
         lexical: { score: raw.score, matches: (raw.matches || []).slice(0, 12) },
-        fts_rank: runtime.ftsShadowRanks.get(seed.id) ?? null,
+        fts_rank: runtime.observeOnly ? null : runtime.ftsShadowRanks.get(seed.id) ?? null,
         vector: vector ? { similarity: vector.similarity, qualified: Boolean(vector.qualified) } : null,
         entity_match: Boolean(runtime.entityMatches.get(seed.id)?.length),
       },

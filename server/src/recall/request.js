@@ -40,7 +40,10 @@ export function performBootstrap(core, {
   return bundle;
 }
 
+const messageId = z.string().trim().min(1).max(240);
 export const recallRequestSchema = z.object({
+  current_message_ref: z.object({ conversation_id: messageId, message_id: messageId }).strict().optional()
+    .describe("Optional host-supplied identity of the message to exclude. Omit if unknown."),
   query: z.string().min(1).max(4000).describe("The current utterance, kept close to its original wording so subject, task, and technical-intent gates remain authoritative."),
   context: contextSchema.default("general").describe("Use intimate only when the present conversation itself is adult and intimate."),
   intimacy_mode: intimacyModeSchema.default("off"),
@@ -61,9 +64,9 @@ export const recallRequestSchema = z.object({
   background_budget_chars: z.number().int().min(0).max(4000).default(defaults.backgroundChars),
   cue_neighborhood_mode: z.enum(["off", "observe"]).default("observe"),
   context_envelope: contextEnvelopeSchema.optional()
-    .describe("Generic semantic-intent envelope inferred by a trusted pre-response router. Strongly recommended for indirect recommendations, choices, elliptical language, and broad preference questions; describe useful preference/constraint categories and representative examples without guessing a stored memory."),
+    .describe("Optional host inference about relevant topics or constraints. Omit guessed memory identifiers."),
   recall_control: recallControlSchema.optional()
-    .describe("Explicit per-turn memory control from a trusted upstream. Never infer it from ordinary refusal, teasing, emotional language, or intimate dialogue. suppress_situation means the user explicitly asked not to use Context Lens to infer from prior context; no_recall means the user explicitly asked not to retrieve prior memories this turn."),
+    .describe("Explicit host control only. suppress_situation disables Context Lens and no_recall disables retrieval for this turn."),
   family_policy: familyPolicySchema.default("representative"),
   allow_repeat: z.boolean().default(false),
   allow_repeat_if_stale: z.boolean().default(false),
@@ -78,7 +81,7 @@ export async function performRecall(core, {
   recently_read_ids = [], recently_read_hashes = [], recently_read_families = [],
   query_representation, background_limit, background_budget_chars, cue_neighborhood_mode,
   context_envelope, recall_control, family_policy = "representative", allow_repeat = false, allow_repeat_if_stale = false,
-  recall_scope, jev_mode, vector_mode, total_budget_chars = defaults.totalChars,
+  current_message_ref, recall_scope, jev_mode, vector_mode, total_budget_chars = defaults.totalChars,
 }) {
   let hostStatus = null;
   const recalled = await core.recallForDelivery({
@@ -91,7 +94,7 @@ export async function performRecall(core, {
     backgroundBudgetChars: background_budget_chars, cueNeighborhoodMode: cue_neighborhood_mode,
     contextEnvelope: context_envelope, recallControl: recall_control,
     allowRepeat: allow_repeat, allowRepeatIfStale: allow_repeat_if_stale,
-    recallScope: recall_scope, jevMode: jev_mode, vectorMode: vector_mode,
+    currentMessage: current_message_ref, recallScope: recall_scope, jevMode: jev_mode, vectorMode: vector_mode,
     totalBudgetChars: total_budget_chars,
   });
   return { data: recallResponse(recalled, { query }), hostStatus };

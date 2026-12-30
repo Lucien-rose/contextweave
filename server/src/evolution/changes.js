@@ -55,7 +55,7 @@ function applyIntent(db, intent) {
       title: intent.title, content: intent.content, family_key: intent.family_key,
       status: "active", supersedes_id: replacing ? target.id : null,
       version: target ? target.version + 1 : 1,
-      source_file: "host-intent", source_section: `evolution:${intent.operation}`,
+      source_file: "host-intent", source_role: "record", source_section: `evolution:${intent.operation}`,
       source_hash: hash, created_at: now, updated_at: now,
     });
   }

@@ -1,3 +1,4 @@
+import { indirectOrigin } from "../memory-evidence.js";
 import { sourceAuthorityForMemory } from "./chronicle-evidence.js";
 import { selectRecallRepresentatives } from "./ranking.js";
 
@@ -54,7 +55,8 @@ function authorityFor(entry, lifecycle, recallPlan) {
   return Object.freeze({
     schema_version: ANSWER_AUTHORITY_SCHEMA,
     lifecycle_state: state,
-    answer_policy: answerPolicy(state, recallPlan),
+    answer_policy: answerPolicy(state, recallPlan, memory),
+    ...(memory.evidence_origin && { basis: memory.recall_summary?.trim() ? "summary" : memory.evidence_origin }),
     specificity: specificity(entry),
     source_authority: source.level,
     source_integrity: source.integrity,
@@ -74,9 +76,10 @@ function lifecycleState(memory, lifecycle) {
   return state?.validity || (memory.status === "active" ? "current" : "unknown");
 }
 
-function answerPolicy(state, recallPlan) {
+function answerPolicy(state, recallPlan, memory) {
   if (state === "disputed") return "qualify-conflict";
   if (state === "coexisting") return "answer-together";
+  if (indirectOrigin(memory)) return "context-only";
   if (state === "historical") {
     return recallPlan?.historical_intent ? "answer-historical" : "context-only";
   }
@@ -85,6 +88,7 @@ function answerPolicy(state, recallPlan) {
 }
 
 function specificity(entry) {
+  if (indirectOrigin(entry.memory)) return "supporting";
   if (entry.rawDirectEvidence) return "direct";
   if (entry.associationEvidence) return "associative";
   return "supporting";

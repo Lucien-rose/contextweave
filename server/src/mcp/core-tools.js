@@ -105,7 +105,7 @@ export function registerCoreTools(server, { core, continuity }) {
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, async input => result(performBootstrap(core, input)));
   server.registerTool("moss_recall", {
-    description: "Use this when a message may connect to prior shared memories, promises, agreements, symbols, people, pets, places, dates, preferences, unfinished plans, or emotional history. Results use progressive associative recall: T0 is direct, T1 is one-hop related context, T2 is a bounded second-hop sidecar; recall_role separately marks factual/supporting/associative/ambient/policy use. For indirect recommendations, choices, and broad preference questions, preserve the original query and supply a generic context_envelope describing useful preference or constraint categories; do not guess a memory ID/title. An expandable cue can be opened with moss_expand in the same turn. A VERIFY route means memories are leads only and current state still requires an authoritative source.",
+    description: "Recall relevant prior context. Keep the original query. For indirect requests, context_envelope can describe useful constraints without guessing IDs. Use moss_expand for details. VERIFY requires a current source.",
     inputSchema: recallRequestSchema.shape,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, async input => {

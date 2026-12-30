@@ -1,6 +1,6 @@
-import { getMemory } from "../database.js";
+import { VERSION } from "../version.js";
 import { progressiveRecall } from "./sqlite.js";
-import { buildJevSnapshot } from "./jev-snapshot.js";
+import { buildJevSnapshot, snapshotDecisions } from "./jev-snapshot.js";
 import { JEV_PROMPT_VERSION, jevConfig, jevIdentity, judgeJevCandidates } from "./jev-provider.js";
 import { selectRecallCandidates } from "./selection.js";
 import { compareMemoryIds } from "./ranking.js";
@@ -12,7 +12,7 @@ export async function recallWithJevShadow(db, input = {}, dependencies = {}) {
   const config = dependencies.config || jevConfig();
   const enabled = input.jevShadowMode === "observe";
   const report = { schema_version: "jev-shadow-v1", mode: enabled ? "observe" : "off",
-    activated: false, answer_authority_granted: false, status: "off", baseline_release: "0.9.3-rc.3.37" };
+    activated: false, answer_authority_granted: false, status: "off", baseline_release: VERSION };
   let captured;
   const diagnostic = await progressiveRecall(db, { ...input, jevMode: "off", recordRecall: false, syncIndex: false,
     captureCandidates: enabled && config.available ? (value) => { captured = value; } : null });
@@ -30,11 +30,8 @@ export async function recallWithJevShadow(db, input = {}, dependencies = {}) {
       try {
         const judged = await judgeJevCandidates(snapshot, { ...dependencies, config, requireComplete: true });
         report.provider_ms = elapsed(providerStart);
-        if (![...snapshot.rows.map(({ entry }) => entry.memory), ...snapshot.seeds]
-          .every(memory => unchanged(db, memory))) throw new Error("jev-stale-snapshot");
-        const decisions = new Map(judged.decisions.map((decision) => [decision.candidate_id, decision]));
-        for (const id of snapshot.coverage.deferred_ids) decisions.set(id, { coverage: "deferred" });
-        const simulated = simulateSelection(db, input, captured, snapshot, diagnostic, decisions);
+        const decisions = snapshotDecisions(snapshot, judged);
+        const simulated = simulateSelection(input, captured, diagnostic, decisions);
         Object.assign(report, { status: "observed", usage: judged.usage, resolved_model: judged.resolvedModel,
           decisions: snapshot.rows.map(({ candidate, baselineReason, baselineSelected }) => ({
             candidate_id: candidate.candidate_id, baseline_reason: baselineReason,
@@ -58,7 +55,7 @@ export async function recallWithJevShadow(db, input = {}, dependencies = {}) {
   return diagnostic;
 }
 
-function simulateSelection(db, input, captured, snapshot, baseline, decisions) {
+function simulateSelection(input, captured, baseline, decisions) {
   const oldIds = new Set(baseline.trace.final_ids);
   const baselineEntries = captured.entries.map(row => row.entry).filter(entry => oldIds.has(entry.memory.id));
   const selected = applySemanticDecisions(captured.entries, baselineEntries, decisions);
@@ -71,14 +68,14 @@ function simulateSelection(db, input, captured, snapshot, baseline, decisions) {
 
 function compareSelections(baseline, simulated, snapshot, decisions) {
   const before = baseline.trace.final_ids;
-  const after = [...simulated.memories, ...simulated.backgroundMemories].map((memory) => memory.id);
+  const after = [...simulated.memories, ...simulated.backgroundMemories].map((memory) => memory.id).filter(Boolean);
   const old = new Set(before);
   const next = new Set(after);
   const rows = snapshot.rows;
   return { baseline_main_ids: baseline.memories.map((item) => item.id),
     baseline_background_ids: baseline.background_memories.map((item) => item.id),
     simulated_main_ids: simulated.memories.map((item) => item.id),
-    simulated_background_ids: simulated.backgroundMemories.map((item) => item.id),
+    simulated_background_ids: simulated.backgroundMemories.map((item) => item.id).filter(Boolean),
     added_ids: after.filter((id) => !old.has(id)), omitted_ids: before.filter((id) => !next.has(id)),
     abstained_ids: rows.filter(({ candidate }) => {
       const decision = decisions.get(candidate.candidate_id);
@@ -89,12 +86,6 @@ function compareSelections(baseline, simulated, snapshot, decisions) {
     simulated_main_chars: simulated.budget.selectedChars,
     simulated_background_chars: simulated.background.selectedChars,
     interpretation: "suggestions-only; differences are not ground-truth quality scores" };
-}
-
-function unchanged(db, memory) {
-  const current = getMemory(db, memory.id);
-  return current && current.content_hash === memory.content_hash && current.version === memory.version
-    && current.status === memory.status && current.updated_at === memory.updated_at;
 }
 
 function elapsed(start) {
