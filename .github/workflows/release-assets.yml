@@ -43,3 +43,54 @@ jobs:
           name: contextweave-release-assets
           path: release-assets/
           if-no-files-found: error
+  publish-1-6-0:
+    needs: build
+    if: >-
+      github.event_name == 'push' && github.repository == 'Lucien-rose/contextweave' &&
+      github.ref == 'refs/heads/main' && github.event.before == 'fc5a0da37e3cd25632ad237d9c584c09b98b3776' &&
+      startsWith(github.event.head_commit.message, 'ContextWeave 1.6.0 — Source-aware recall (#18)')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: contextweave-release-assets
+          path: release-assets
+      - name: Verify main and publish the 1.6.0 artifacts
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_pkg=contextweave-1.6.0-source.tar.gz
+          packages=(contextweave-sdk-0.2.0.tgz contextweave_sdk-0.2.0-py3-none-any.whl
+                    "$source_pkg" contextweave_sdk-0.2.0.tar.gz)
+          sha256sum "${packages[@]}" | diff -u SHA256SUMS -
+          tar -xOzf "$source_pkg" contextweave-1.6.0/package.json | jq -e '.version == "1.6.0"'
+          notes="$RUNNER_TEMP/notes.md"
+          tar -xOzf "$source_pkg" contextweave-1.6.0/docs/RELEASE_1.6.0.md > "$notes"
+          printf '\nThe attached SDKs are preview builds from this release. SDK package versions remain at 0.2.0.\n' >> "$notes"
+
+          repo="repos/$GITHUB_REPOSITORY"
+          for attempt in {1..60}; do
+            runs=$(gh api "$repo/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" \
+              --jq '[.workflow_runs[] | select(.name == "CI" or .name == "Container")]')
+            if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' <<< "$runs"; then
+              echo "Main checks failed" >&2
+              exit 1
+            fi
+            if jq -e '([.[].name] | unique) == ["CI","Container"] and all(.[]; .conclusion == "success")' <<< "$runs"; then
+              break
+            fi
+            if (( attempt == 60 )); then exit 1; fi
+            sleep 10
+          done
+          test "$(gh api "$repo/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
+          test "$(gh api "$repo/git/matching-refs/tags/v1.6.0" --jq length)" = 0
+          gh release create v1.6.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "ContextWeave 1.6.0 — Source-aware recall" --notes-file "$notes" \
+            "${packages[@]}" SHA256SUMS
