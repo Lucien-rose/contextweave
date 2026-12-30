@@ -48,10 +48,9 @@ a hash alone cannot reconstruct it. Legacy receipts return minimal references,
 with null titles and no query or route details.
 
 Hosts must keep the receipt reference and details outside model messages to avoid
-token use. The details endpoint is admin-only and has no MCP reader. Eden will
-bind receipts to replies and render titles, tier groups and folded privacy audits.
-Its Memory cache and synchronization are deferred. Viewing a receipt does not
-record a memory read, trigger retrieval, or invoke a model.
+token use. The details endpoint is admin-only and has no MCP reader. Host applications
+can bind receipts to replies and display titles, tiers and collapsed privacy audits.
+Viewing a receipt does not record a memory read, trigger retrieval, or invoke a model.
 
 Completed receipts expire after 30 days; prepared receipts after 90 days, through
 the existing hourly backend maintenance. Permanently deleting a memory clears its

@@ -1,3 +1,9 @@
+# ContextWeave 1.6.0
+
+Recall distinguishes quoted questions from live requests and checks source evidence
+before optional semantic judgment. Hosts can exclude the current message by reference.
+See the [upgrade notes and validation results](docs/RELEASE_1.6.0.md).
+
 # ContextWeave 1.5.0
 
 SDK source versions are 0.2.0.
@@ -10,7 +16,7 @@ See [release details](docs/RELEASE_1.5.0.md).
 - Existing delivery acknowledgements accept optional host-counted memory tokens.
   Both SDKs expose the owner receipt reader. The existing receipt table gains one
   nullable details column; legacy acknowledgement behavior is preserved.
-- Eden rendering, Memory caching and SSE synchronization remain host follow-up work.
+- Receipt rendering, caching and SSE synchronization remain host responsibilities.
   See [receipt contract](docs/RECALL_RECEIPT.md).
 
 # ContextWeave 1.4.0
